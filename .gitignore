@@ -1,0 +1,20 @@
+# Sensitive config (contains DB credentials)
+includes/config.php
+
+# Logs
+error_log
+admin/error_log
+*.log
+
+# User-uploaded content (don't version control runtime uploads)
+uploads/*
+!uploads/.gitkeep
+
+# DB dumps (keep out of repo, or move to a /database folder if you want to version them)
+*.sql
+
+# OS/editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
