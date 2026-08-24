@@ -1,0 +1,77 @@
+<?php
+require_once 'includes/auth.php'; startSession();
+
+// Public can VIEW pageant (see contestants/results)
+// Only judges/admin can SCORE
+$canEdit  = isLoggedIn() && (isSuperAdmin() || isPageantJudge());
+$isViewer = !isLoggedIn() || (!isSuperAdmin() && !isPageantJudge());
+
+// Block scoring POST from non-judges
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$canEdit) {
+    header('Location: ' . BASE_URL . '/pageant'); exit;
+}
+
+// ─── POST handlers ───────────────────────────────────────────────────────────
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $canEdit) {
+    $a = $_POST['action'] ?? '';
+
+    // Save criteria for a pageant event (superadmin only)
+    if ($a === 'save_criteria' && isSuperAdmin()) {
+        $eid   = (int)($_POST['event_id'] ?? 0);
+        $names = $_POST['crit_name']   ?? [];
+        $wts   = $_POST['crit_weight'] ?? [];
+        $maxs  = $_POST['crit_max']    ?? [];
+        if ($eid) {
+            db()->run("DELETE FROM pageant_criteria WHERE event_id=?", [$eid]);
+            foreach ($names as $i => $name) {
+                $name = trim($name);
+                if (!$name) continue;
+                $wt  = max(0, (float)($wts[$i] ?? 0));
+                $max = max(1, (float)($maxs[$i] ?? 100));
+                db()->ins("INSERT INTO pageant_criteria(event_id,criteria_name,weight_pct,max_score,sort_order) VALUES(?,?,?,?,?)",
+                    [$eid, $name, $wt, $max, $i]);
+            }
+        }
+        header('Location: pageant?eid='.$eid.'&ok=criteria'); exit;
+    }
+
+    // Save judge scores for contestants
+    if ($a === 'save_scores') {
+        $eid     = (int)($_POST['event_id']  ?? 0);
+        $judgeId = (int)($_POST['judge_id']  ?? 0);
+        $ptype   = $_POST['participant_type'] ?? 'team';
+        $scores  = $_POST['scores'] ?? []; // [criteria_id][participant_id] = raw_score
+
+        if (!isSuperAdmin() && !isPageantJudge()) {
+            header('Location: pageant?err=forbidden'); exit;
+        }
+
+        foreach ($scores as $critId => $participants) {
+            $critId = (int)$critId;
+            foreach ($participants as $pid => $raw) {
+                $pid = (int)$pid;
+                $raw = (float)$raw;
+                if (!$pid || !$critId) continue;
+                $tid = $ptype === 'team'    ? $pid : null;
+                $sid = $ptype === 'student' ? $pid : null;
+                // Upsert
+                $ex = $tid
+                    ? db()->one("SELECT ps_id FROM pageant_scores WHERE event_id=? AND criteria_id=? AND team_id=? AND judge_id=?", [$eid,$critId,$tid,$judgeId])
+                    : db()->one("SELECT ps_id FROM pageant_scores WHERE event_id=? AND criteria_id=? AND student_id=? AND judge_id=?", [$eid,$critId,$sid,$judgeId]);
+                if ($ex) {
+                    db()->run("UPDATE pageant_scores SET raw_score=?, recorded_at=NOW() WHERE ps_id=?", [$raw, $ex['ps_id']]);
+                } else {
+                    db()->ins("INSERT INTO pageant_scores(event_id,criteria_id,team_id,student_id,judge_id,raw_score) VALUES(?,?,?,?,?,?)",
+                        [$eid,$critId,$tid,$sid,$judgeId,$raw]);
+                }
+            }
+        }
+        // Compute final scores and push to scores table + leaderboard
+        computePageantFinal($eid);
+        // Always return JSON (modal uses fetch)
+        header('Content-Type: application/json');
+        echo json_encode(['ok'=>true,'msg'=>'Scores saved']); exit;
+    }
+}
+
+// ─── Compute final pageant scores and push to scores table ───────────────────

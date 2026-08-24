@@ -1,0 +1,21 @@
+Options -Indexes
+RewriteEngine On
+
+# ── REQUIRED: subfolder base (your app lives at /tabulation/) ──
+RewriteBase /tabulation/
+
+# ── Exception: never redirect _ajax.php files or pageant.php (POST scores)
+# A 301 on a POST drops the request body — ajax calls must go straight through
+# Use THE_REQUEST here (same variable as the redirect rule) for reliable matching
+RewriteCond %{THE_REQUEST} \s/+tabulation/[^\s]*(_ajax|pageant)\.php[\s?] [NC]
+RewriteRule ^ - [L]
+
+# ── Redirect: strip .php from browser-typed URLs ──
+RewriteCond %{THE_REQUEST} \s/+tabulation/([^?\s]+)\.php[\s?] [NC]
+RewriteRule ^ /tabulation/%1 [R=301,L]
+
+# ── Internally rewrite clean URLs → actual .php files ──
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME}.php -f
+RewriteRule ^([^.]+)$ $1.php [L,QSA]
